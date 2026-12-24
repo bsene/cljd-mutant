@@ -17,6 +17,5 @@
 
 - Mutants run one at a time, and each costs a full test run.
 - `deps.edn` cannot use a relative `:local/root`.
-- Survivors cannot be excluded or marked as accepted.
 - Only the operators in [Mutation operators](operators.md) exist; you cannot add or disable any.
 - It has only been run on macOS.

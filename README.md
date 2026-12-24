@@ -18,7 +18,7 @@ You need the Clojure CLI, `rsync`, the Dart or Flutter SDK, and a project whose 
 to its `deps.edn`, next to the usual `:cljd` alias:
 
 ```clojure
-:mutant {:extra-deps {io.github.bsene/cljd-mutant {:git/sha "7a36c973574d5e9dc0587296a51e95a8a1cce0f7"}}
+:mutant {:extra-deps {io.github.bsene/cljd-mutant {:git/sha "628cbed8f17fe7b0deaf65bc97f0b9638a744187"}}
          :main-opts ["-m" "cljd-mutant.main"]}
 ```
 

@@ -31,5 +31,6 @@ Any call whose name ends in `!` counts as a side effect, including `swap!` and `
 - Quoted and syntax-quoted code, `#_` forms, regular expressions and metadata.
 - Operators passed as values: `(reduce + xs)` and `(-> x inc)` give nothing, but `(-> x (+ 1))` does.
 - The bindings and tests of `if-let` and `when-let`. The code inside them is still mutated.
+- Forms marked `#_:cljd-mutant/ignore`. See [Survivors you can ignore](results.md#survivors-you-can-ignore).
 
 Two changes that produce the same file are counted once.

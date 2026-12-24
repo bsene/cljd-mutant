@@ -34,3 +34,17 @@
         m (first (filter #(= ">" (:after %)) (mutants src)))]
     (is (= [5 8] [(:line m) (:col m)]))
     (is (= "(ns a)\n\n;; note\n(defn f [^int n]\n  (if (> n 3) \"many\" (str n)))\n" (:text m)))))
+
+(deftest ignored-forms
+  (is (= [["-" "+"]] (changes "#_:cljd-mutant/ignore (+ 1 (* 2 3)) (- 1 2)")) "the next form, all of it, and nothing after")
+  (is (= [] (changes "(txt :muted? #_:cljd-mutant/ignore true)")))
+  (is (= [["=" "not="]] (changes "(if #_:cljd-mutant/ignore c (= a b) d)")) "a condition")
+  (is (= [["a" "true"] ["a" "false"]] (changes "(cond a 1 #_:cljd-mutant/ignore b 2)")))
+  (is (= [["true" "false"]] (changes "(#_:cljd-mutant/ignore > a true)")) "an operator")
+  (is (= [] (changes "#_ :cljd-mutant/ignore ; cosmetic\n#_:clj-kondo/ignore\n(+ 1 2)")) "spaces, comments and other markers between")
+  (is (= 1 (count (changes "#_:clj-kondo/ignore (+ 1 2)"))) "other markers alone do nothing"))
+
+(deftest discarded-forms-are-not-arguments
+  (is (= ["(if #_x true a b)" "(if #_x false a b)"] (map :text (mutants "(if #_x c a b)"))))
+  (is (= [["a" "true"] ["a" "false"] ["b" "true"] ["b" "false"]] (changes "(cond #_x a 1 b 2)")))
+  (is (= [] (changes "(#_x comment (+ 1 2))"))))

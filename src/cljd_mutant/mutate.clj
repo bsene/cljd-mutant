@@ -12,8 +12,17 @@
 (def ^:private inert-heads #{"ns" "quote" "comment" "defmacro"})
 (def ^:private inert-tags #{:quote :syntax-quote :uneval :regex})
 
+(defn- discarded? [loc] (= :uneval (z/tag loc)))
+
 (defn- children [loc]
-  (take-while some? (iterate z/right (z/down loc))))
+  (remove discarded? (take-while some? (iterate z/right (z/down loc)))))
+
+(defn- ignored?
+  "Is loc marked with #_:cljd-mutant/ignore?"
+  [loc]
+  (->> (iterate z/left (z/left loc))
+       (take-while #(and % (discarded? %)))
+       (some #(= ":cljd-mutant/ignore" (z/string (z/down %))))))
 
 (defn- change [loc after]
   (let [[line col] (z/position loc)]
@@ -27,16 +36,16 @@
         tests (cond (conditionals op) (take 1 args)
                     (= "cond" op) (remove #(= ":else" (z/string %)) (take-nth 2 args)))]
     (concat
-     (map #(change head %) (swaps op))
-     (for [t tests, b ["true" "false"] :when (not= b (z/string t))] (change t b))
+     (when-not (some-> head ignored?) (map #(change head %) (swaps op)))
+     (for [t (remove ignored? tests), b ["true" "false"] :when (not= b (z/string t))] (change t b))
      (when (and (not lambda?) (= "not" op) (= 1 (count args))) [(change loc (z/string (first args)))])
      (when (and op (str/ends-with? op "!")) [(change loc (if lambda? "#(do nil)" "nil"))]))))
 
 (defn- walk [loc]
   (let [tag (z/tag loc)
-        head (when (= :list tag) (some-> (z/down loc) z/string))]
+        head (when (= :list tag) (some-> (first (children loc)) z/string))]
     (cond
-      (or (inert-tags tag) (inert-heads head)) nil
+      (or (inert-tags tag) (inert-heads head) (ignored? loc)) nil
       (#{"true" "false"} (z/string loc)) [(change loc (if (= "true" (z/string loc)) "false" "true"))]
       (= :meta tag) (walk (last (children loc)))
       :else (concat (when (#{:list :fn} tag) (call-mutants loc))

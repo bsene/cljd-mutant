@@ -1,62 +1,48 @@
 # cljd-mutant
 
 Mutation testing for [ClojureDart](https://github.com/Tensegritics/ClojureDart). It makes one small
-change to your `.cljd` code, runs your tests, and tells you when they still pass.
+change to your `.cljd` code, runs your tests, and tells you when they still pass. A change your tests
+miss is a bug they would miss too.
+
+```text
+killed    src/acme/price.cljd:4:33  =  ->  not=
+survived  src/acme/price.cljd:4:13  >=  ->  >
+```
 
 The operators follow [dart_mutant](https://dartmutant.dev/), but they apply to ClojureDart forms rather
 than the generated Dart, so every result is an expression you wrote.
 
-## Use
+## Quick start
 
-Add an alias to your project's `deps.edn`:
+You need the Clojure CLI, `rsync`, the Dart or Flutter SDK, and a project whose tests pass. Add an alias
+to its `deps.edn`, next to the usual `:cljd` alias:
 
 ```clojure
-:mutant {:extra-deps {local/cljd-mutant {:local/root "/path/to/cljd-mutant"}}
+:mutant {:extra-deps {io.github.bsene/cljd-mutant {:git/sha "782285eb5b13cfe3b2a15e77e4a9a1bb1b4c1f05"}}
          :main-opts ["-m" "cljd-mutant.main"]}
 ```
 
 ```sh
-clj -M:mutant acme.price              # one namespace
-clj -M:mutant acme.price --dry-run    # list the mutants only
-clj -M:mutant --sample 30             # 30 random mutants from the whole project
-clj -M:mutant acme.price --min 80     # exit 1 below 80%
-clj -M:mutant acme.price --timeout 60 # seconds per test run, 120 by default
+clj -M:mutant acme.price --dry-run    # list the mutants
+clj -M:mutant acme.price              # test them
 ```
 
-Your project needs the usual `:cljd` alias, and `rsync` must be installed. Tests can be `cljd.test` or
-handwritten Dart: it runs `flutter test` or `dart test`, depending on `:kind`.
+Your project is copied to a temporary directory and is never modified.
 
-Exit codes: 0 done, 1 below `--min`, 2 could not run or nothing was scored.
+## Documentation
 
-## What it changes
-
-| Code                                  | Becomes                               |
-| ------------------------------------- | ------------------------------------- |
-| `+ - * / inc dec`                     | the opposite operator                 |
-| `< <= > >=`                           | the boundary, and the other direction |
-| `=` `not=` `and` `or`                 | swapped                               |
-| `if` `when` `cond` tests (and `-not`) | `true`, then `false`                  |
-| `(not x)`                             | `x`                                   |
-| `(save! x)`                           | `nil`                                 |
-| `true` `false`                        | flipped                               |
-
-Strings, `ns` forms, quoted code and macro definitions are left alone, and so are operators passed as
-values, such as `(reduce + xs)`.
-
-## How it works
-
-It copies the project to a temporary directory and never writes to yours. There it keeps
-`clj -M:cljd watch` running, so each mutant recompiles in a second or two. It stops if the unmutated
-tests fail. A mutant that does not compile is listed separately and not scored.
-
-## Limits
-
-- One mutant at a time, each costing one full test run.
-- `deps.edn` cannot use a relative `:local/root`, because the project is copied.
-- Some mutants cannot be caught by any sensible test, for example cosmetic flags such as `.bold true`.
+- [Getting started](docs/getting-started.md): a complete run on a small example
+- [Command line](docs/command-line.md): arguments, options and exit codes
+- [Mutation operators](docs/operators.md): what is changed and what is left alone
+- [Reading the results](docs/results.md): what survivors mean and what to do about them
+- [How it works](docs/how-it-works.md): design, and why it does not run dart_mutant
+- [Troubleshooting](docs/troubleshooting.md): error messages and limits
 
 ## Develop
 
 ```sh
 clj -M:test
 ```
+
+`src/cljd_mutant/mutate.clj` finds the mutants and is pure. `src/cljd_mutant/main.clj` copies, compiles,
+runs the tests and reports. The unit tests cover the first; check the second by running it on a project.

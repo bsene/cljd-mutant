@@ -1,0 +1,5 @@
+{:paths ["src"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.0"}
+        rewrite-clj/rewrite-clj {:mvn/version "1.1.49"}}
+ :aliases {:test {:extra-paths ["test"]
+                  :main-opts ["-e" "(require 'cljd-mutant.mutate-test) (let [{:keys [fail error]} (clojure.test/run-tests 'cljd-mutant.mutate-test)] (System/exit (+ fail error)))"]}}}

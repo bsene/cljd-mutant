@@ -18,13 +18,14 @@ You need the Clojure CLI, `rsync`, the Dart or Flutter SDK, and a project whose 
 to its `deps.edn`, next to the usual `:cljd` alias:
 
 ```clojure
-:mutant {:extra-deps {io.github.bsene/cljd-mutant {:git/sha "782285eb5b13cfe3b2a15e77e4a9a1bb1b4c1f05"}}
+:mutant {:extra-deps {io.github.bsene/cljd-mutant {:git/sha "7a36c973574d5e9dc0587296a51e95a8a1cce0f7"}}
          :main-opts ["-m" "cljd-mutant.main"]}
 ```
 
 ```sh
 clj -M:mutant acme.price --dry-run    # list the mutants
 clj -M:mutant acme.price              # test them
+clj -M:mutant --since main            # only the lines your branch changed
 ```
 
 Your project is copied to a temporary directory and is never modified.
@@ -45,7 +46,7 @@ clj -M:test
 ```
 
 `src/cljd_mutant/mutate.clj` finds the mutants and is pure. `src/cljd_mutant/main.clj` copies, compiles,
-runs the tests and reports. The unit tests cover the first; check the second by running it on a project.
+runs the tests and reports. The unit tests cover the first and `--since`; check the rest by running it on a project.
 
 ## License
 

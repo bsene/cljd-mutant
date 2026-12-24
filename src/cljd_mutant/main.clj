@@ -40,6 +40,25 @@
 
 (defn- test-file? [f] (str/includes? (slurp f) "cljd.test"))
 
+;; ---------- changed lines ----------
+
+(defn- git [dir & args]
+  (let [{:keys [exit out err]} (apply sh "git" (concat args [:dir dir]))]
+    (if (zero? exit) out (fail! "--since failed, git says: " (str/trim err)))))
+
+(defn changed-since
+  "A predicate for the mutants of file that touch a line changed since dir's branch left ref.
+  Uncommitted changes count, and so does every line of an untracked file."
+  [dir ref file]
+  (let [diff (git dir "diff" "--merge-base" "--unified=0" "--no-color" "--no-ext-diff" "--no-textconv" ref "--" file)
+        hunks (for [[_ start n] (re-seq #"(?m)^@@ -\S+ \+(\d+)(?:,(\d+))? @@" diff)
+                    :let [start (parse-long start)]]
+                [start (+ start (if n (parse-long n) 1))])
+        untracked? (str/blank? (git dir "ls-files" "--" file))]
+    (fn [{:keys [line before]}]
+      (let [end (+ line (count (filter #{\newline} before)))]
+        (or untracked? (boolean (some (fn [[from to]] (and (< from to) (< line to) (<= from end))) hunks)))))))
+
 ;; ---------- compiler ----------
 
 (defn- start-compiler [dir test-nses]
@@ -125,25 +144,31 @@
            r)))
       (finally (kill! (:process compiler))))))
 
-(defn- parse-args [args]
+(defn parse-args [args]
   (loop [[a & more] args, opts {:nses [] :min 0.0 :timeout 120}]
     (case a
       nil opts
       "--dry-run" (recur more (assoc opts :dry-run true))
       ("--min" "--sample" "--timeout")
       (recur (rest more) (assoc opts (keyword (subs a 2)) (or (some-> (first more) parse-double) (fail! a " needs a number"))))
+      "--since" (recur (rest more) (assoc opts :since (let [r (first more)]
+                                                        (if (or (nil? r) (str/starts-with? r "-")) (fail! a " needs a branch or commit") r))))
       (if (str/starts-with? a "-") (fail! "Unknown option " a) (recur more (update opts :nses conj a))))))
 
 (defn- run [args]
-  (let [{:keys [nses dry-run sample timeout] minimum :min} (parse-args args)
+  (let [{:keys [nses dry-run sample since timeout] minimum :min} (parse-args args)
         dir (.getCanonicalFile (io/file "."))
         {:keys [paths] :as proj} (project dir)
         files (sources dir paths)
         targets (if (seq nses) (map #(ns->file files %) nses) (remove #(test-file? (io/file dir %)) files))
-        found (vec (for [f targets, m (mutants (slurp (io/file dir f)))] (assoc m :file f)))
+        found (vec (for [f targets
+                         :let [changed? (if since (changed-since dir since f) any?)]
+                         m (mutants (slurp (io/file dir f))) :when (changed? m)]
+                     (assoc m :file f)))
         todo (if sample (sort-by (juxt :file :line :col) (take (long sample) (shuffle found))) found)]
     (println (count found) "mutants," (count todo) "selected")
     (cond
+      (and since (empty? found)) 0 ; a branch that changes no code must not fail CI
       (empty? todo) 2
       dry-run (do (run! #(println " " (describe %)) todo) 0)
       :else

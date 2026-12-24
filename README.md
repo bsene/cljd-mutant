@@ -46,3 +46,7 @@ clj -M:test
 
 `src/cljd_mutant/mutate.clj` finds the mutants and is pure. `src/cljd_mutant/main.clj` copies, compiles,
 runs the tests and reports. The unit tests cover the first; check the second by running it on a project.
+
+## License
+
+[MIT](LICENSE)

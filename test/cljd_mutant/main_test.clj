@@ -68,6 +68,27 @@
      (git! app "switch" "-q" "feature")
      (is (= [] (changed app "a.cljd"))))))
 
+(deftest jobs
+  (is (= [[1 2 3] [4 5]] (main/split 2 [1 2 3 4 5])))
+  (is (= [[1] [2]] (main/split 8 [1 2])) "never an idle copy")
+  (is (= 1.0 (:jobs (main/parse-args []))) "one at a time unless asked")
+  (is (= 4.0 (:jobs (main/parse-args ["--jobs" "4"]))))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"at least 1" (main/parse-args ["--jobs" "0"]))))
+
+(deftest parallel-work
+  (is (= [2 3 4] (main/in-parallel (fn [_ x] (inc x)) [1 2 3])) "results keep their order")
+  (testing "a failure stops the others and is reported as itself"
+    (let [stopped-seen (promise)]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
+                            (main/in-parallel (fn [stopped x]
+                                                (if (= x 1)
+                                                  (throw (ex-info "boom" {}))
+                                                  (loop [n 0]
+                                                    (cond @stopped (deliver stopped-seen true)
+                                                          (< n 500) (do (Thread/sleep 10) (recur (inc n)))))))
+                                              [0 1])))
+      (is (true? (deref stopped-seen 0 false)) "and it waited for them"))))
+
 (deftest bad-refs
   (in-repo
    (fn [app]

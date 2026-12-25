@@ -29,6 +29,10 @@
       (fail! "Relative :local/root is not supported: " r))
     {:paths paths :kind (name (:kind opts))}))
 
+(defn- copy! [dir to]
+  (let [{:keys [exit err]} (sh "rsync" "-a" "--exclude" "/build" "--exclude" ".git" "--exclude" ".cpcache" (str dir "/") (str to "/"))]
+    (when-not (zero? exit) (fail! "Copy failed: " err))))
+
 (defn- sources [dir paths]
   (for [p paths, ^File f (file-seq (io/file dir p)) :when (re-find #"\.clj[cd]$" (.getName f))]
     (str (.relativize (.toPath (io/file dir)) (.toPath f)))))
@@ -120,43 +124,58 @@
 
 ;; ---------- run ----------
 
-(defn- test-all [dir {:keys [paths kind]} todo secs]
+(defn split
+  "Cuts todo into at most n runs of neighbours, so each copy works on few files."
+  [n todo]
+  ;; ponytail: fixed shares, a copy can finish early; use a shared queue if they prove uneven
+  (partition-all (max 1 (quot (+ (count todo) (dec n)) n)) todo))
+
+(defn in-parallel
+  "Calls (f stopped x) for every x at once. After a failure, stopped turns true, the others are left to
+  finish, and the failure is thrown."
+  [f xs]
+  (let [stopped (atom false)
+        workers (mapv #(future (try {:ok (f stopped %)} (catch Throwable t (reset! stopped true) {:error t}))) xs)
+        results (mapv deref workers)]
+    (some->> results (keep :error) first throw)
+    (mapv :ok results)))
+
+(defn- say [& words] (locking *out* (println (str/join " " words))))
+
+(defn- test-all [dir {:keys [paths kind]} secs stopped todo]
   (let [tests (for [f (sources dir paths) :when (test-file? (io/file dir f))]
                 (second (re-find #"\(ns\s+(?:\^\S+\s+)*([^\s)]+)" (slurp (io/file dir f)))))
         main (str (get-in (edn/read-string (slurp (io/file dir "deps.edn"))) [:cljd/opts :main]))
-        compiler (start-compiler dir (distinct (cons main tests)))
-        stop (Thread. #(kill! (:process compiler)))]
-    (.addShutdownHook (Runtime/getRuntime) stop)
+        compiler (start-compiler dir (distinct (cons main tests)))]
     (try
-      (println "Compiling...")
       (when-not (compiled? compiler 300) (fail! "The project does not compile."))
-      (println "Running the unmutated tests...")
       (let [{:keys [status out]} (run-tests dir kind secs)]
         (when (not= :survived status) (fail! "The tests must pass before mutating, and they did not:\n" out)))
       (doall
        (for [[file ms] (group-by :file todo)
              :let [original (slurp (io/file dir file))]
              m (concat ms [::restore])
+             :while (not @stopped)
              :let [ok (write-and-compile! compiler dir file (if (= ::restore m) original (:text m)))]
              :when (or (not= ::restore m) (and (not ok) (fail! "Could not restore " file)))]
          (let [r (assoc m :status (if ok (:status (run-tests dir kind secs)) :invalid))]
-           (println (format "%-9s" (name (:status r))) (describe r))
+           (say (format "%-9s" (name (:status r))) (describe r))
            r)))
       (finally (kill! (:process compiler))))))
 
 (defn parse-args [args]
-  (loop [[a & more] args, opts {:nses [] :min 0.0 :timeout 120}]
+  (loop [[a & more] args, opts {:nses [] :min 0.0 :timeout 120 :jobs 1.0}]
     (case a
-      nil opts
+      nil (if (< (:jobs opts) 1) (fail! "--jobs needs at least 1") opts)
       "--dry-run" (recur more (assoc opts :dry-run true))
-      ("--min" "--sample" "--timeout")
+      ("--min" "--sample" "--timeout" "--jobs")
       (recur (rest more) (assoc opts (keyword (subs a 2)) (or (some-> (first more) parse-double) (fail! a " needs a number"))))
       "--since" (recur (rest more) (assoc opts :since (let [r (first more)]
                                                         (if (or (nil? r) (str/starts-with? r "-")) (fail! a " needs a branch or commit") r))))
       (if (str/starts-with? a "-") (fail! "Unknown option " a) (recur more (update opts :nses conj a))))))
 
 (defn- run [args]
-  (let [{:keys [nses dry-run sample since timeout] minimum :min} (parse-args args)
+  (let [{:keys [nses dry-run sample since timeout jobs] minimum :min} (parse-args args)
         dir (.getCanonicalFile (io/file "."))
         {:keys [paths] :as proj} (project dir)
         files (sources dir paths)
@@ -172,15 +191,24 @@
       (empty? todo) 2
       dry-run (do (run! #(println " " (describe %)) todo) 0)
       :else
-      (let [tmp (.toFile (Files/createTempDirectory "cljd-mutant" (make-array java.nio.file.attribute.FileAttribute 0)))]
+      (let [tmp (.toFile (Files/createTempDirectory "cljd-mutant" (make-array java.nio.file.attribute.FileAttribute 0)))
+            shares (split (long jobs) todo)
+            clean! #(do (run! (fn [^java.lang.ProcessHandle p] (.destroyForcibly p))
+                              (iterator-seq (.iterator (.descendants (java.lang.ProcessHandle/current)))))
+                        (sh "rm" "-rf" (str tmp)))]
+        (.addShutdownHook (Runtime/getRuntime) (Thread. ^Runnable clean!)) ; Ctrl-C
         (try
-          (let [{:keys [exit err]} (sh "rsync" "-a" "--exclude" "/build" "--exclude" ".git" "--exclude" ".cpcache" (str dir "/") (str tmp "/"))]
-            (when-not (zero? exit) (fail! "Copy failed: " err)))
-          (let [results (test-all tmp proj todo (long timeout))
+          (println "Compiling and running the unmutated tests in" (count shares) (if (next shares) "copies..." "copy..."))
+          (let [results (apply concat (in-parallel
+                                       (fn [stopped [i share]]
+                                         (let [copy (io/file tmp (str i))]
+                                           (copy! dir copy)
+                                           (test-all copy proj (long timeout) stopped share)))
+                                       (map-indexed vector shares)))
                 s (score results)]
             (report results)
             (cond (nil? s) 2 (< s minimum) 1 :else 0))
-          (finally (sh "rm" "-rf" (str tmp))))))))
+          (finally (clean!)))))))
 
 (defn -main [& args]
   (System/exit

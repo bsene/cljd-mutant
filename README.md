@@ -37,6 +37,7 @@ Your project is copied to a temporary directory and is never modified.
 - [Mutation operators](docs/operators.md): what is changed and what is left alone
 - [Reading the results](docs/results.md): what survivors mean and what to do about them
 - [How it works](docs/how-it-works.md): design, and why it does not run dart_mutant
+- [Compared with Infection](docs/compared-with-infection.md): what a mature PHP tool does differently
 - [Troubleshooting](docs/troubleshooting.md): error messages and limits
 
 ## Develop

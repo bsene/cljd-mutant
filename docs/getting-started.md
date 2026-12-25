@@ -25,7 +25,7 @@ First add the `:mutant` alias from the [README](../README.md#quick-start).
 clj -M:mutant acme.price --dry-run
 ```
 
-This runs no tests. It finds 12 mutants, each with its file, line, column and change:
+This runs no tests. It finds 16 mutants, each with its file, line, column and change:
 
 ```text
 src/acme/price.cljd:4:13  >=  ->  >
@@ -38,20 +38,23 @@ clj -M:mutant acme.price
 ```
 
 ```text
-12 mutants, 12 selected
-Compiling...
-Running the unmutated tests...
+16 mutants, 16 selected
+Compiling and running the unmutated tests in 1 copy...
 killed    src/acme/price.cljd:4:8  and  ->  or
 survived  src/acme/price.cljd:4:13  >=  ->  >
 ...
 
 Survived:
   src/acme/price.cljd:4:13  >=  ->  >
+  src/acme/price.cljd:4:22  100  ->  101
+  src/acme/price.cljd:4:22  100  ->  99
+  src/acme/price.cljd:4:41  666  ->  667
+  src/acme/price.cljd:4:41  666  ->  665
   src/acme/price.cljd:10:5  (neg? n)  ->  false
   src/acme/price.cljd:11:5  (zero? n)  ->  true
 
- {:killed 9, :survived 3}
-Mutation score: 75.0%
+ {:killed 9, :survived 7}
+Mutation score: 56.3%
 ```
 
 ## 3. Cover the survivors
@@ -61,12 +64,16 @@ Each survivor names a missing test:
 | Survivor             | Missing test                   |
 | -------------------- | ------------------------------ |
 | `>=` → `>`           | `discount` at exactly 100      |
+| `100` → `101`, `99`  | `discount` at 100 and at 99    |
+| `666` → `667`, `665` | `discount` at exactly 666      |
 | `(neg? n)` → `false` | `label` with a negative amount |
 | `(zero? n)` → `true` | `label` with a positive amount |
 
 ```clojure
 (deftest price-edges
   (is (= 90 (discount 100)))
+  (is (= 99 (discount 99)))
+  (is (= 666 (discount 666)))
   (is (= "refund" (label -1)))
   (is (= "EUR 5" (label 5))))
 ```

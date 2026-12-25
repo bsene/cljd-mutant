@@ -11,6 +11,9 @@
    each file it puts the original back in the copy.
 6. **Clean up.** It stops the compiler, deletes the copy and prints the report.
 
+With `--jobs N` the mutants are shared between N copies, each with its own compiler and its own check of the
+unmutated tests. Copies never share files, so one mutant cannot affect the verdict on another.
+
 ## Why not run dart_mutant on the generated Dart
 
 That was the first idea. Measured with dart_mutant 0.5.1 on a Flutter app of about 2,500 lines of

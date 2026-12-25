@@ -11,12 +11,12 @@ This page describes Infection 0.35.16, from its documentation and source, in Dec
 | Language             | PHP 8.3+                                                                          | ClojureDart                           |
 | Maturity             | Since 2017, widely used                                                           | New, only run on macOS                |
 | What it changes      | The PHP syntax tree                                                               | ClojureDart forms                     |
-| Mutators             | About 110, configurable, plus custom ones                                         | [About 10 kinds](operators.md), fixed |
+| Mutators             | About 110, configurable, plus custom ones                                         | [About 25 kinds](operators.md), fixed |
 | Applying a mutant    | Swaps the file as PHP loads it                                                    | Recompiles in a copy of the project   |
 | Tests run per mutant | Test files covering the line, or only the cases with `--only-covering-test-cases` | The whole suite                       |
 | Code no test reaches | Skipped by default                                                                | Mutated, so it survives               |
 | Coverage tool        | Needs Xdebug, phpdbg or pcov                                                      | None                                  |
-| Parallel runs        | `--threads`                                                                       | No                                    |
+| Parallel runs        | `--threads`                                                                       | `--jobs`                              |
 | Only changed code    | `--git-diff-lines`                                                                | `--since main`                        |
 | Ignoring a mutant    | `@infection-ignore-all` or configuration                                          | `#_:cljd-mutant/ignore`               |
 | Reports              | Console, HTML, JSON, GitHub, GitLab                                               | Console                               |
@@ -30,5 +30,5 @@ the score. Infection also reports a second score for covered code only, which cl
 ## Why cljd-mutant does not use coverage
 
 Coverage is what lets Infection run only the relevant tests. Dart measures it on the generated code, which
-maps poorly back to ClojureDart lines. Until that changes, `--since`, naming a namespace and `--sample` are
+maps poorly back to ClojureDart lines. Until that changes, `--since`, naming a namespace, `--sample` and `--jobs` are
 the ways to keep a run short.

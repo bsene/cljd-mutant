@@ -9,7 +9,8 @@ killed    src/acme/price.cljd:4:33  =  ->  not=
 survived  src/acme/price.cljd:4:13  >=  ->  >
 ```
 
-The operators follow [dart_mutant](https://dartmutant.dev/), but they apply to ClojureDart forms rather
+The operators follow [dart_mutant](https://dartmutant.dev/) and
+[Infection](https://infection.github.io/), but they apply to ClojureDart forms rather
 than the generated Dart, so every result is an expression you wrote.
 
 ## Quick start
@@ -18,7 +19,7 @@ You need the Clojure CLI, `rsync`, the Dart or Flutter SDK, and a project whose 
 to its `deps.edn`, next to the usual `:cljd` alias:
 
 ```clojure
-:mutant {:extra-deps {io.github.bsene/cljd-mutant {:git/sha "628cbed8f17fe7b0deaf65bc97f0b9638a744187"}}
+:mutant {:extra-deps {io.github.bsene/cljd-mutant {:git/sha "13ecd0ef767a0a7c157a7dc4b87755f49f402619"}}
          :main-opts ["-m" "cljd-mutant.main"]}
 ```
 

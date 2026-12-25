@@ -16,6 +16,7 @@ With no namespace, it mutates every `.cljd` and `.cljc` file under `:paths`, exc
 | `--sample N`  | all     | Test N mutants picked at random                            |
 | `--min N`     | 0       | Exit with 1 if the score is below N percent                |
 | `--timeout N` | 120     | Seconds allowed for each test run, including the first one |
+| `--jobs N`    | 1       | Work on N copies of the project at once                    |
 
 ## Exit codes
 
@@ -56,3 +57,16 @@ and handwritten Dart tests in `test/` count.
 The time is roughly the number of mutants multiplied by one compile and one test run. On a small Flutter
 app that was about 9 seconds per mutant. Use `--dry-run` to count them first, then work one namespace at a
 time or use `--sample`. The sample changes on every run, so avoid combining it with a strict `--min`.
+
+`--jobs` helps, but less than you might expect, because Dart and Flutter already run test files in parallel.
+On an 8-core Mac, 29 mutants of a small Flutter app took:
+
+| `--jobs` | Time  |
+| -------- | ----- |
+| 1        | 285 s |
+| 3        | 195 s |
+| 5        | 214 s |
+
+Start with 2 or 3. Every copy runs its own compiler, so it also needs memory. The machine is busier, so raise
+`--timeout` if a test run takes more than about half of it: a mutant that times out counts as caught. Tests
+that share something outside the project, such as a port or a database, need `--jobs 1`.

@@ -19,7 +19,7 @@ You need the Clojure CLI, the Dart or Flutter SDK, and a project whose tests pas
 Linux and Windows. Add an alias to its `deps.edn`, next to the usual `:cljd` alias:
 
 ```clojure
-:mutant {:extra-deps {io.github.bsene/cljd-mutant {:git/sha "13ecd0ef767a0a7c157a7dc4b87755f49f402619"}}
+:mutant {:extra-deps {io.github.bsene/cljd-mutant {:git/sha "b6996035c88ef5178eb3de3a90afe0b3147ccc5f"}}
          :main-opts ["-m" "cljd-mutant.main"]}
 ```
 

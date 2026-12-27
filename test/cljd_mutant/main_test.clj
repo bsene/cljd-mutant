@@ -3,13 +3,12 @@
             [cljd-mutant.mutate :refer [mutants]]
             [clojure.java.io :as io]
             [clojure.java.shell :refer [sh]]
-            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
-  (:import (java.nio.file Files)
+  (:import (java.nio.file Files LinkOption)
            (java.nio.file.attribute FileAttribute)))
 
 (def ^:private null-device
-  (if (str/starts-with? (str/lower-case (System/getProperty "os.name" "")) "windows") "NUL" "/dev/null"))
+  (if @#'main/windows? "NUL" "/dev/null"))
 
 (defn- git! [dir & args]
   (let [{:keys [exit err]} (apply sh "git" "-c" "user.name=t" "-c" "user.email=t@example.com" "-c" "commit.gpgsign=false"
@@ -119,6 +118,45 @@
       (is (not (.exists to)))
       (finally (#'main/delete-tree! root)))))
 
+(deftest copied-links
+  (let [root (.toFile (Files/createTempDirectory "links" (make-array FileAttribute 0)))
+        from (io/file root "from")
+        to (io/file root "to")
+        write! (fn [path text] (doto (io/file root path) io/make-parents (spit text)))
+        link! (fn [path target]
+                (Files/createSymbolicLink (.toPath (io/file root path)) (.toPath (io/file target)) (make-array FileAttribute 0)))
+        real (fn [& parts] (.toFile (.toRealPath (.toPath (apply io/file parts)) (make-array LinkOption 0))))]
+    (try
+      (write! "from/src/a.cljd" "a")
+      (write! "outside/lib/b.cljd" "b")
+      (link! "from/src/up" "..")
+      (link! "from/src/self" ".")
+      (link! "from/absolute" (.getAbsolutePath (io/file from "src" "a.cljd")))
+      (link! "from/out" "../outside")
+      (link! "outside/lib/loop" "..")
+      (link! "from/gone" "nowhere")
+      (write! "from/build/out.bin" "o")
+      (link! "from/built" "build")
+      (#'main/copy! from to)
+      (testing "a link into the project points into the copy"
+        (is (= (real to) (real to "src" "up")))
+        (is (= (real to "src") (real to "src" "self")))
+        (is (= (real to "src" "a.cljd") (real to "absolute"))))
+      (testing "a link out of the project is replaced by its content"
+        (is (= (io/file (real to) "out" "lib" "b.cljd") (real to "out" "lib" "b.cljd")))
+        (is (= "b" (slurp (io/file to "out" "lib" "b.cljd"))))
+        (is (not (.exists (io/file to "out" "lib" "loop"))) "and does not recurse"))
+      (testing "a link to a folder the copy leaves out is replaced by its content"
+        (is (not (.exists (io/file to "build"))))
+        (is (= (io/file (real to) "built" "out.bin") (real to "built" "out.bin")))
+        (is (= "o" (slurp (io/file to "built" "out.bin")))))
+      (testing "a dangling link is skipped"
+        (is (not-any? #{"gone"} (.list to))))
+      (#'main/delete-tree! to)
+      (is (= "a" (slurp (io/file from "src" "a.cljd"))) "deleting the copy leaves the project alone")
+      (is (= "b" (slurp (io/file root "outside" "lib" "b.cljd"))))
+      (finally (#'main/delete-tree! root)))))
+
 (deftest windows-commands
   (is (= ["cmd.exe" "/c" "flutter" "test"] (#'main/command true "flutter" "test")))
   (is (= ["cmd.exe" "/c" "clojure" "-M:cljd" "watch"] (#'main/command true "clojure" "-M:cljd" "watch")))
@@ -132,6 +170,21 @@
         (.mkdirs (.getParentFile f))
         (spit f "(+ 1 2)"))
       (is (= ["src/acme/price.cljd"] (#'main/sources root ["src"])))
+      (finally (#'main/delete-tree! root)))))
+
+(deftest sources-through-links
+  (let [root (.toFile (Files/createTempDirectory "sources" (make-array FileAttribute 0)))
+        write! (fn [path] (doto (io/file root path) io/make-parents (spit "(+ 1 2)")))
+        link! (fn [path target]
+                (Files/createSymbolicLink (.toPath (io/file root path)) (.toPath (io/file target)) (make-array FileAttribute 0)))]
+    (try
+      (write! "app/src/acme/price.cljd")
+      (write! "shared/util.cljd")
+      (link! "app/src/up" "..")
+      (link! "app/src/aaa" "acme")
+      (link! "app/src/shared" "../../shared")
+      (link! "app/src/acme/.#price.cljd" "nobody@host.123") ; an Emacs lock file, which points nowhere
+      (is (= ["src/acme/price.cljd" "src/shared/util.cljd"] (sort (#'main/sources (io/file root "app") ["src"]))))
       (finally (#'main/delete-tree! root)))))
 
 (deftest bad-refs

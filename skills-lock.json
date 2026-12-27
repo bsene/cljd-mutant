@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "lisper": {
+      "commit": "114414ad013284cdc5f19b9ee649bdbc3ef2f383",
+      "computedHash": "0e32aa9606917f00a3e52814ccd3c000439d9af2cbba7aea8cbca798a50c5b7d",
+      "skillPath": "lisper/SKILL.md",
+      "source": "bsene/skills",
+      "sourceType": "github"
+    },
+    "setup-agentic": {
+      "commit": "114414ad013284cdc5f19b9ee649bdbc3ef2f383",
+      "computedHash": "e676a1e155357d3e6a0234d4624c15fbb24cfdbf02e4c12d6e72a92f34f6194e",
+      "skillPath": "setup-agentic/SKILL.md",
+      "source": "bsene/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

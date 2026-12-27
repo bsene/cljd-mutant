@@ -54,20 +54,35 @@
     (or (= "build" (first parts)) (some #{".git" ".cpcache"} parts))))
 
 (defn- copy!
-  "Copies dir to to without calling rsync, so it runs on Windows too."
+  "Copies dir to to without calling rsync, so it runs on Windows too. A link into the project becomes a
+  link into the copy, so nothing leads back to the original. A link out of it is replaced by what it
+  points to, and a dangling one is skipped."
   [dir to]
-  (let [from (.toPath (io/file dir))
+  (let [follow (make-array LinkOption 0)
+        root (.toRealPath (.toPath (io/file dir)) follow)
         dest (.toPath (io/file to))]
-    (try
-      (doseq [^File f (file-seq (io/file dir))
-              :let [rel (.relativize from (.toPath f))]
-              :when (not (excluded? rel))
-              :let [target (.resolve dest rel)]]
-        (if (.isDirectory f)
-          (ensure-dirs! target)
-          (do (ensure-dirs! (.getParent target))
-              (Files/copy (.toPath f) target (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING])))))
-      (catch java.io.IOException e (fail! "Copy failed: " (.getMessage e))))))
+    (letfn [(relink! [^Path real ^Path target]
+              (when (and (.startsWith real root) (not (excluded? (.relativize root real))))
+                (let [rel (.relativize (.getParent target) (.resolve dest (.relativize root real)))]
+                  (try
+                    (Files/createSymbolicLink target (.resolve (.toPath (io/file ".")) rel) (make-array FileAttribute 0))
+                    (catch java.io.IOException _ nil) ; Windows may refuse links, so copy the content
+                    (catch UnsupportedOperationException _ nil)))))
+            (walk! [^Path p ^Path target parents]
+              (when (and (not (excluded? (.relativize dest target))) (Files/exists p follow))
+                (let [real (.toRealPath p follow)]
+                  (cond
+                    (and (Files/isSymbolicLink p) (relink! real target)) nil
+                    (Files/isDirectory p follow)
+                    (when-not (parents real) ; a folder that contains itself through a link
+                      (ensure-dirs! target)
+                      (doseq [^Path child (with-open [s (Files/newDirectoryStream p)] (vec s))]
+                        (walk! child (.resolve target (.getFileName child)) (conj parents real))))
+                    :else
+                    (Files/copy p target (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))))))]
+      (try
+        (walk! root dest #{})
+        (catch java.io.IOException e (fail! "Copy failed: " (.getMessage e)))))))
 
 (defn- delete-tree! [^File dir]
   (let [root (.toPath dir)]
@@ -80,11 +95,31 @@
                  (.setWritable (.toFile p) true)
                  (Files/deleteIfExists p))))))))
 
-(defn- sources [dir paths]
-  (let [root (io/file dir)]
-    (for [p paths, ^File f (file-seq (io/file dir p)) :when (re-find #"\.clj[cd]$" (.getName f))]
+(defn- real-path
+  "The real path, following links. Uses NIO because getCanonicalPath does not resolve links on Windows."
+  ^Path [^File f]
+  (.toRealPath (.toPath f) (make-array LinkOption 0)))
+
+(defn- files-under
+  "Like file-seq, without the folders and dangling links, and it does not re-enter a folder that contains
+  itself through a link."
+  [^File f parents]
+  (if (.isDirectory f)
+    (let [real (str (real-path f))]
+      (when-not (parents real) (mapcat #(files-under % (conj parents real)) (.listFiles f))))
+    (when (.exists f) [f])))
+
+(defn- sources
+  "The source files under paths. A file also reachable through a link is listed once, under its own path."
+  [dir paths]
+  (let [root (real-path (io/file dir))
+        found (for [p paths, ^File f (files-under (.toFile (.resolve root p)) #{}) :when (re-find #"\.clj[cd]$" (.getName f))] f)
+        abs (fn [^File f] (.normalize (.toAbsolutePath (.toPath f))))
+        own? (fn [^File f] (= (abs f) (real-path f)))
+        own (set (map real-path (filter own? found)))]
+    (for [^File f found :when (or (own? f) (not (own (real-path f))))]
       ;; forward slashes everywhere, so git, reports and the copied path agree on Windows too
-      (str/replace (str (.relativize (.toPath root) (.toPath f))) (str File/separator) "/"))))
+      (str/replace (str (.relativize root (abs f))) (str File/separator) "/"))))
 
 (defn- ns->file [files n]
   (let [suffix (str "/" (-> n (str/replace "." "/") (str/replace "-" "_")))]

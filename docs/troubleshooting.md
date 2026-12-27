@@ -18,5 +18,8 @@
 - Each mutant costs a full test run, and `--jobs` only shortens that so far.
 - `deps.edn` cannot use a relative `:local/root`.
 - Only the operators in [Mutation operators](operators.md) exist; you cannot add or disable any.
+- A folder outside the project that is linked twice has its files mutated once per link.
+- `--since` is not tested with files reached through a link.
+- If Windows refuses to create a link, its content is copied instead. This fallback is not tested.
 - Runs on macOS, Linux and Windows. macOS is what it was written on; Linux and Windows use the same
   code paths but get less testing.

@@ -2,8 +2,8 @@
 
 1. **Find.** [rewrite-clj](https://github.com/clj-commons/rewrite-clj) parses each source file. Every
    mutant is the whole file with one form replaced; comments and layout stay as they were.
-2. **Copy.** `rsync` copies the project to a temporary directory, without `/build`, `.git` and
-   `.cpcache`. Your own files are never written to.
+2. **Copy.** The project is copied to a temporary directory with the JDK's file API, without `/build`,
+   `.git` and `.cpcache`. Your own files are never written to.
 3. **Compile.** `clojure -M:cljd watch` starts in the copy and stays running, so later mutants recompile
    without starting a new JVM.
 4. **Check the baseline.** The unmutated tests must pass, otherwise it stops.

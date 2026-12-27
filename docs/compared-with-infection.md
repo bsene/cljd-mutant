@@ -9,7 +9,7 @@ This page describes Infection 0.35.16, from its documentation and source, in Dec
 |                      | Infection                                                                         | cljd-mutant                           |
 | -------------------- | --------------------------------------------------------------------------------- | ------------------------------------- |
 | Language             | PHP 8.3+                                                                          | ClojureDart                           |
-| Maturity             | Since 2017, widely used                                                           | New, only run on macOS                |
+| Maturity             | Since 2017, widely used                                                           | New, runs on macOS, Linux and Windows |
 | What it changes      | The PHP syntax tree                                                               | ClojureDart forms                     |
 | Mutators             | About 110, configurable, plus custom ones                                         | [About 25 kinds](operators.md), fixed |
 | Applying a mutant    | Swaps the file as PHP loads it                                                    | Recompiles in a copy of the project   |

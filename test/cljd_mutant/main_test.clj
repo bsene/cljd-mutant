@@ -3,13 +3,17 @@
             [cljd-mutant.mutate :refer [mutants]]
             [clojure.java.io :as io]
             [clojure.java.shell :refer [sh]]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
+(def ^:private null-device
+  (if (str/starts-with? (str/lower-case (System/getProperty "os.name" "")) "windows") "NUL" "/dev/null"))
+
 (defn- git! [dir & args]
   (let [{:keys [exit err]} (apply sh "git" "-c" "user.name=t" "-c" "user.email=t@example.com" "-c" "commit.gpgsign=false"
-                                  "-c" "core.hooksPath=/dev/null" (concat args [:dir dir]))]
+                                  "-c" (str "core.hooksPath=" null-device) (concat args [:dir dir]))]
     (assert (zero? exit) err)))
 
 (defn- in-repo
@@ -25,7 +29,7 @@
       (git! root "commit" "-qm" "first")
       (git! root "switch" "-qc" "feature")
       (f app)
-      (finally (sh "rm" "-rf" (str root))))))
+      (finally (#'main/delete-tree! root)))))
 
 (defn- changed [app file]
   (mapv (juxt :line :before) (filter (main/changed-since app "main" file) (mutants (slurp (io/file app file))))))
@@ -88,6 +92,47 @@
                                                           (< n 500) (do (Thread/sleep 10) (recur (inc n)))))))
                                               [0 1])))
       (is (true? (deref stopped-seen 0 false)) "and it waited for them"))))
+
+(deftest copy-and-delete
+  (let [root (.toFile (Files/createTempDirectory "copy" (make-array FileAttribute 0)))
+        from (io/file root "from")
+        to (io/file root "to")
+        file (fn [& parts] (let [f (apply io/file root parts)]
+                             (.mkdirs (.getParentFile f))
+                             (spit f "x")
+                             f))]
+    (try
+      (file "from" "deps.edn")
+      (file "from" "src" "acme" "a.cljd")
+      (file "from" "build" "out.bin")
+      (file "from" ".git" "HEAD")
+      (file "from" ".cpcache" "classpath.edn")
+      (file "from" "src" ".git" "HEAD")
+      (#'main/copy! from to)
+      (is (.exists (io/file to "deps.edn")))
+      (is (.exists (io/file to "src" "acme" "a.cljd")))
+      (is (not (.exists (io/file to "build"))) "/build at the root is left out")
+      (is (not (.exists (io/file to ".git"))))
+      (is (not (.exists (io/file to ".cpcache"))))
+      (is (not (.exists (io/file to "src" ".git"))))
+      (#'main/delete-tree! to)
+      (is (not (.exists to)))
+      (finally (#'main/delete-tree! root)))))
+
+(deftest windows-commands
+  (is (= ["cmd.exe" "/c" "flutter" "test"] (#'main/command true "flutter" "test")))
+  (is (= ["cmd.exe" "/c" "clojure" "-M:cljd" "watch"] (#'main/command true "clojure" "-M:cljd" "watch")))
+  (is (= ["git" "status"] (#'main/command true "git" "status")) "git is an executable")
+  (is (= ["clojure" "-M:cljd" "watch"] (#'main/command false "clojure" "-M:cljd" "watch"))))
+
+(deftest sources-use-forward-slashes
+  (let [root (.toFile (Files/createTempDirectory "sources" (make-array FileAttribute 0)))]
+    (try
+      (let [f (io/file root "src" "acme" "price.cljd")]
+        (.mkdirs (.getParentFile f))
+        (spit f "(+ 1 2)"))
+      (is (= ["src/acme/price.cljd"] (#'main/sources root ["src"])))
+      (finally (#'main/delete-tree! root)))))
 
 (deftest bad-refs
   (in-repo

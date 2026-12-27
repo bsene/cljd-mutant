@@ -18,4 +18,5 @@
 - Each mutant costs a full test run, and `--jobs` only shortens that so far.
 - `deps.edn` cannot use a relative `:local/root`.
 - Only the operators in [Mutation operators](operators.md) exist; you cannot add or disable any.
-- It has only been run on macOS.
+- Runs on macOS, Linux and Windows. macOS is what it was written on; Linux and Windows use the same
+  code paths but get less testing.

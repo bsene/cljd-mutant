@@ -6,43 +6,92 @@
             [clojure.java.shell :refer [sh]]
             [clojure.string :as str])
   (:import (java.io File)
-           (java.nio.file CopyOption Files StandardCopyOption)
+           (java.nio.file CopyOption FileVisitOption Files LinkOption Path StandardCopyOption)
+           (java.nio.file.attribute FileAttribute)
            (java.util.concurrent LinkedBlockingQueue TimeUnit)))
+
+(def ^:private windows? (str/starts-with? (str/lower-case (System/getProperty "os.name" "")) "windows"))
 
 (defn- fail! [& msg] (throw (ex-info (apply str msg) {::expected true})))
 
+(defn- command
+  "The command line to run. On Windows the Clojure CLI, Dart and Flutter are batch files, so they need cmd.exe."
+  [windows? & cmd]
+  (if (and windows? (#{"clojure" "dart" "flutter"} (first cmd)))
+    (vec (concat ["cmd.exe" "/c"] cmd))
+    (vec cmd)))
+
 (defn- start ^Process [dir & cmd]
-  (.start (doto (ProcessBuilder. ^java.util.List cmd) (.directory dir) (.redirectErrorStream true))))
+  (.start (doto (ProcessBuilder. ^java.util.List (apply command windows? cmd))
+            (.directory dir)
+            (.redirectErrorStream true))))
+
+(defn- terminate! [^java.lang.ProcessHandle h]
+  (.destroyForcibly h)
+  (try (.get (.onExit h) 5 TimeUnit/SECONDS) (catch Exception _ nil)))
 
 (defn- kill! [^Process p]
-  (let [family (cons (.toHandle p) (iterator-seq (.iterator (.descendants p))))]
-    (run! #(.destroyForcibly ^java.lang.ProcessHandle %) family)))
+  (let [children (vec (iterator-seq (.iterator (.descendants p))))]
+    (run! terminate! (concat (reverse children) [(.toHandle p)]))))
 
 ;; ---------- project ----------
 
 (defn- project [dir]
   (let [f (io/file dir "deps.edn")
-        {:keys [paths deps] opts :cljd/opts} (if (.exists f) (edn/read-string (slurp f)) (fail! "No deps.edn in " dir))]
+        {:keys [paths deps] opts :cljd/opts} (if (.exists f) (edn/read-string (slurp f :encoding "UTF-8")) (fail! "No deps.edn in " dir))]
     (when-not (:kind opts) (fail! "deps.edn has no :cljd/opts :kind"))
     ;; ponytail: relative :local/root breaks once the project is copied; rewrite deps.edn if someone needs it
     (when-let [r (some #(when-not (.isAbsolute (io/file %)) %) (keep :local/root (vals deps)))]
       (fail! "Relative :local/root is not supported: " r))
     {:paths paths :kind (name (:kind opts))}))
 
-(defn- copy! [dir to]
-  (let [{:keys [exit err]} (sh "rsync" "-a" "--exclude" "/build" "--exclude" ".git" "--exclude" ".cpcache" (str dir "/") (str to "/"))]
-    (when-not (zero? exit) (fail! "Copy failed: " err))))
+(defn- ensure-dirs! [^Path p] (Files/createDirectories p (make-array FileAttribute 0)))
+
+(defn- excluded?
+  "Is this path one the copy leaves out: /build at the root, .git and .cpcache anywhere?"
+  [^Path rel]
+  (let [parts (map str rel)]
+    (or (= "build" (first parts)) (some #{".git" ".cpcache"} parts))))
+
+(defn- copy!
+  "Copies dir to to without calling rsync, so it runs on Windows too."
+  [dir to]
+  (let [from (.toPath (io/file dir))
+        dest (.toPath (io/file to))]
+    (try
+      (doseq [^File f (file-seq (io/file dir))
+              :let [rel (.relativize from (.toPath f))]
+              :when (not (excluded? rel))
+              :let [target (.resolve dest rel)]]
+        (if (.isDirectory f)
+          (ensure-dirs! target)
+          (do (ensure-dirs! (.getParent target))
+              (Files/copy (.toPath f) target (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING])))))
+      (catch java.io.IOException e (fail! "Copy failed: " (.getMessage e))))))
+
+(defn- delete-tree! [^File dir]
+  (let [root (.toPath dir)]
+    (when (Files/exists root (make-array LinkOption 0))
+      (let [paths (with-open [s (Files/walk root (make-array FileVisitOption 0))]
+                    (vec (sort-by #(.getNameCount ^Path %) (fn [a b] (compare b a)) (iterator-seq (.iterator s)))))]
+        (doseq [^Path p paths]
+          (try (Files/deleteIfExists p)
+               (catch java.io.IOException _ ; read-only files on Windows
+                 (.setWritable (.toFile p) true)
+                 (Files/deleteIfExists p))))))))
 
 (defn- sources [dir paths]
-  (for [p paths, ^File f (file-seq (io/file dir p)) :when (re-find #"\.clj[cd]$" (.getName f))]
-    (str (.relativize (.toPath (io/file dir)) (.toPath f)))))
+  (let [root (io/file dir)]
+    (for [p paths, ^File f (file-seq (io/file dir p)) :when (re-find #"\.clj[cd]$" (.getName f))]
+      ;; forward slashes everywhere, so git, reports and the copied path agree on Windows too
+      (str/replace (str (.relativize (.toPath root) (.toPath f))) (str File/separator) "/"))))
 
 (defn- ns->file [files n]
   (let [suffix (str "/" (-> n (str/replace "." "/") (str/replace "-" "_")))]
     (or (some #(when (str/ends-with? (str/replace % #"\.clj[cd]$" "") suffix) %) files)
         (fail! "No source file for namespace " n))))
 
-(defn- test-file? [f] (str/includes? (slurp f) "cljd.test"))
+(defn- test-file? [f] (str/includes? (slurp f :encoding "UTF-8") "cljd.test"))
 
 ;; ---------- changed lines ----------
 
@@ -82,12 +131,19 @@
             (str/includes? l "Compilation error") false
             :else (recur (conj seen l))))))
 
+(defn- move-replacing! [^File from ^File to]
+  (try
+    (Files/move (.toPath from) (.toPath to)
+                (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
+    (catch java.io.IOException _
+      (Files/move (.toPath from) (.toPath to)
+                  (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING])))))
+
 (defn- write-and-compile! [compiler dir file text]
   (.clear ^LinkedBlockingQueue (:lines compiler))
   (let [tmp (io/file dir ".cljd-mutant.tmp")] ; moved into place so the watcher never reads half a file
-    (spit tmp text)
-    (Files/move (.toPath tmp) (.toPath (io/file dir file))
-                (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING])))
+    (spit tmp text :encoding "UTF-8")
+    (move-replacing! tmp (io/file dir file)))
   (compiled? compiler 60))
 
 ;; ---------- tests ----------
@@ -144,8 +200,8 @@
 
 (defn- test-all [dir {:keys [paths kind]} secs stopped todo]
   (let [tests (for [f (sources dir paths) :when (test-file? (io/file dir f))]
-                (second (re-find #"\(ns\s+(?:\^\S+\s+)*([^\s)]+)" (slurp (io/file dir f)))))
-        main (str (get-in (edn/read-string (slurp (io/file dir "deps.edn"))) [:cljd/opts :main]))
+                (second (re-find #"\(ns\s+(?:\^\S+\s+)*([^\s)]+)" (slurp (io/file dir f) :encoding "UTF-8"))))
+        main (str (get-in (edn/read-string (slurp (io/file dir "deps.edn") :encoding "UTF-8")) [:cljd/opts :main]))
         compiler (start-compiler dir (distinct (cons main tests)))]
     (try
       (when-not (compiled? compiler 300) (fail! "The project does not compile."))
@@ -153,7 +209,7 @@
         (when (not= :survived status) (fail! "The tests must pass before mutating, and they did not:\n" out)))
       (doall
        (for [[file ms] (group-by :file todo)
-             :let [original (slurp (io/file dir file))]
+             :let [original (slurp (io/file dir file) :encoding "UTF-8")]
              m (concat ms [::restore])
              :while (not @stopped)
              :let [ok (write-and-compile! compiler dir file (if (= ::restore m) original (:text m)))]
@@ -182,7 +238,7 @@
         targets (if (seq nses) (map #(ns->file files %) nses) (remove #(test-file? (io/file dir %)) files))
         found (vec (for [f targets
                          :let [changed? (if since (changed-since dir since f) any?)]
-                         m (mutants (slurp (io/file dir f))) :when (changed? m)]
+                         m (mutants (slurp (io/file dir f) :encoding "UTF-8")) :when (changed? m)]
                      (assoc m :file f)))
         todo (if sample (sort-by (juxt :file :line :col) (take (long sample) (shuffle found))) found)]
     (println (count found) "mutants," (count todo) "selected")
@@ -193,9 +249,8 @@
       :else
       (let [tmp (.toFile (Files/createTempDirectory "cljd-mutant" (make-array java.nio.file.attribute.FileAttribute 0)))
             shares (split (long jobs) todo)
-            clean! #(do (run! (fn [^java.lang.ProcessHandle p] (.destroyForcibly p))
-                              (iterator-seq (.iterator (.descendants (java.lang.ProcessHandle/current)))))
-                        (sh "rm" "-rf" (str tmp)))]
+            clean! #(do (run! terminate! (vec (iterator-seq (.iterator (.descendants (java.lang.ProcessHandle/current))))))
+                        (delete-tree! tmp))]
         (.addShutdownHook (Runtime/getRuntime) (Thread. ^Runnable clean!)) ; Ctrl-C
         (try
           (println "Compiling and running the unmutated tests in" (count shares) (if (next shares) "copies..." "copy..."))

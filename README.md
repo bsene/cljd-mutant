@@ -15,8 +15,8 @@ than the generated Dart, so every result is an expression you wrote.
 
 ## Quick start
 
-You need the Clojure CLI, `rsync`, the Dart or Flutter SDK, and a project whose tests pass. Add an alias
-to its `deps.edn`, next to the usual `:cljd` alias:
+You need the Clojure CLI, the Dart or Flutter SDK, and a project whose tests pass. It runs on macOS,
+Linux and Windows. Add an alias to its `deps.edn`, next to the usual `:cljd` alias:
 
 ```clojure
 :mutant {:extra-deps {io.github.bsene/cljd-mutant {:git/sha "13ecd0ef767a0a7c157a7dc4b87755f49f402619"}}
